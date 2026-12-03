@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ball Cannon</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, Segoe UI, sans-serif; color: #e8ecf5; }
+  canvas { display: block; cursor: crosshair; }
+  #hud { position: fixed; top: 12px; left: 14px; font-size: 18px; line-height: 1.5; pointer-events: none; text-shadow: 0 1px 3px #000; }
+  #hud b { color: #ffd166; }
+  #panel { position: fixed; top: 12px; right: 12px; width: 260px; padding: 14px 16px; background: rgba(20, 28, 52, 0.88); border: 1px solid #2c3a66; border-radius: 10px; font-size: 14px; }
+  #panel h2 { margin: 0 0 10px; font-size: 15px; letter-spacing: .5px; color: #9fb4ff; display: flex; justify-content: space-between; align-items: center; }
+  #panel h2 button { font-size: 12px; padding: 2px 8px; }
+  .row { margin: 10px 0; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .row label span { color: #ffd166; font-variant-numeric: tabular-nums; }
+  .seg { display: flex; gap: 4px; }
+  .seg button { flex: 1; }
+  button { background: #253259; color: #e8ecf5; border: 1px solid #3a4c85; border-radius: 6px; padding: 5px 8px; cursor: pointer; font: inherit; }
+  button:hover { background: #31427a; }
+  button.on { background: #ffd166; color: #1a1a1a; border-color: #ffd166; }
+  button:disabled { opacity: .4; cursor: default; }
+  input[type=range] { width: 100%; accent-color: #ffd166; }
+  #body.hidden { display: none; }
+  .hint { margin-top: 10px; font-size: 12px; color: #8b97bd; line-height: 1.4; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  Score: <b id="score">0</b><br>
+  Shots: <b id="shots">0</b> &nbsp; Accuracy: <b id="acc">–</b><br>
+  Escaped: <b id="escaped">0</b>
+</div>
+
+<div id="panel">
+  <h2>Configuration <button id="toggle">hide</button></h2>
+  <div id="body">
+    <div class="row">
+      <label>Targets</label>
+      <div class="seg">
+        <button data-k="moving" data-v="false">Stationary</button>
+        <button data-k="moving" data-v="true">Moving</button>
+      </div>
+    </div>
+    <div class="row">
+      <label>Path</label>
+      <div class="seg">
+        <button data-k="path" data-v="line">Line</button>
+        <button data-k="path" data-v="ballistic">Ballistic</button>
+      </div>
+    </div>
+    <div class="row">
+      <label>Target speed <span id="v_speed"></span></label>
+      <input type="range" id="speed" min="30" max="500" step="10">
+    </div>
+    <div class="row">
+      <label>Rotation speed <span id="v_rot"></span></label>
+      <input type="range" id="rot" min="20" max="720" step="10">
+    </div>
+    <div class="row">
+      <label>Spawn interval <span id="v_spawn"></span></label>
+      <input type="range" id="spawn" min="0.3" max="4" step="0.1">
+    </div>
+    <div class="row">
+      <label>Ball speed <span id="v_ball"></span></label>
+      <input type="range" id="ball" min="200" max="1200" step="20">
+    </div>
+    <div class="seg">
+      <button id="pause">Pause</button>
+      <button id="reset">Reset</button>
+    </div>
+    <div class="hint">Aim with the mouse — the ship turns toward it at the rotation speed.<br>Click or hold mouse / Space to fire. P = pause.</div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() { W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+// ---------- configuration ----------
+const cfg = {
+  moving: true,
+  path: 'line',        // 'line' | 'ballistic'
+  speed: 150,          // px/s (ballistic: scales gravity / flight time)
+  rot: 180,            // deg/s
+  spawn: 1.2,          // seconds between spawns
+  ball: 600,           // px/s
+};
+
+const fmt = {
+  speed: v => v + ' px/s',
+  rot: v => v + ' °/s',
+  spawn: v => (+v).toFixed(1) + ' s',
+  ball: v => v + ' px/s',
+};
+const valIds = { speed: 'v_speed', rot: 'v_rot', spawn: 'v_spawn', ball: 'v_ball' };
+for (const k of Object.keys(valIds)) {
+  const el = document.getElementById(k);
+  el.value = cfg[k];
+  const show = () => document.getElementById(valIds[k]).textContent = fmt[k](el.value);
+  show();
+  el.addEventListener('input', () => { cfg[k] = +el.value; show(); });
+}
+const segButtons = document.querySelectorAll('.seg button[data-k]');
+function refreshSeg() {
+  segButtons.forEach(b => {
+    const k = b.dataset.k, v = b.dataset.v;
+    b.classList.toggle('on', String(cfg[k]) === v);
+    if (k === 'path') b.disabled = !cfg.moving;
+  });
+}
+segButtons.forEach(b => b.addEventListener('click', () => {
+  const k = b.dataset.k, v = b.dataset.v;
+  cfg[k] = v === 'true' ? true : v === 'false' ? false : v;
+  refreshSeg();
+  b.blur();
+}));
+refreshSeg();
+
+document.getElementById('toggle').onclick = e => {
+  const body = document.getElementById('body');
+  body.classList.toggle('hidden');
+  e.target.textContent = body.classList.contains('hidden') ? 'show' : 'hide';
+};
+
+// ---------- state ----------
+const ship = { angle: -Math.PI / 2, r: 34, barrel: 58, recoil: 0 };
+let balls = [], targets = [], particles = [];
+let score = 0, shots = 0, hits = 0, escaped = 0;
+let spawnTimer = 0, fireCooldown = 0, paused = false;
+const mouse = { x: W / 2, y: 0, down: false };
+let spaceDown = false;
+
+function resetGame() {
+  balls = []; targets = []; particles = [];
+  score = shots = hits = escaped = 0; spawnTimer = 0;
+  updateHud();
+}
+document.getElementById('reset').onclick = e => { resetGame(); e.target.blur(); };
+const pauseBtn = document.getElementById('pause');
+function togglePause() { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; pauseBtn.classList.toggle('on', paused); }
+pauseBtn.onclick = e => { togglePause(); e.target.blur(); };
+
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mousedown', e => { if (e.button === 0) mouse.down = true; });
+addEventListener('mouseup', () => mouse.down = false);
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { spaceDown = true; e.preventDefault(); }
+  if (e.code === 'KeyP') togglePause();
+});
+addEventListener('keyup', e => { if (e.code === 'Space') spaceDown = false; });
+
+// ---------- helpers ----------
+const rand = (a, b) => a + Math.random() * (b - a);
+const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const COLORS = ['#ef476f', '#06d6a0', '#118ab2', '#ffd166', '#f78c6b', '#c77dff'];
+
+function spawnTarget() {
+  const r = rand(18, 30);
+  const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+  const cx = W / 2, cy = H / 2;
+  const t = { r, color, age: 0, vx: 0, vy: 0, g: 0, entered: false };
+
+  if (!cfg.moving) {
+    // stationary: random spot not too close to the ship, lives a few seconds
+    let x, y, tries = 0;
+    do { x = rand(r + 20, W - r - 20); y = rand(r + 20, H - r - 20); tries++; }
+    while (Math.hypot(x - cx, y - cy) < 160 && tries < 50);
+    Object.assign(t, { x, y, life: Math.max(2.5, 3 * cfg.spawn + 2) });
+  } else if (cfg.path === 'line') {
+    // start just outside a random edge, head toward a random point in the middle area
+    const side = Math.floor(Math.random() * 4);
+    const m = r + 5;
+    if (side === 0) { t.x = rand(0, W); t.y = -m; }
+    else if (side === 1) { t.x = W + m; t.y = rand(0, H); }
+    else if (side === 2) { t.x = rand(0, W); t.y = H + m; }
+    else { t.x = -m; t.y = rand(0, H); }
+    const tx = rand(W * 0.2, W * 0.8), ty = rand(H * 0.2, H * 0.8);
+    const d = Math.hypot(tx - t.x, ty - t.y);
+    t.vx = (tx - t.x) / d * cfg.speed;
+    t.vy = (ty - t.y) / d * cfg.speed;
+  } else {
+    // ballistic: launched from the bottom edge, arcs across the screen
+    t.g = cfg.speed * cfg.speed / 60;                 // faster = stronger gravity = shorter flight
+    const apex = rand(H * 0.35, H * 0.85);            // height of the arc
+    const vy = -Math.sqrt(2 * t.g * apex);
+    const flight = 2 * Math.sqrt(2 * apex / t.g);
+    const fromLeft = Math.random() < 0.5;
+    t.x = fromLeft ? rand(0, W * 0.4) : rand(W * 0.6, W);
+    t.y = H + r;
+    const dist = rand(W * 0.3, W * 0.8);
+    t.vx = (fromLeft ? 1 : -1) * dist / flight;
+    t.vy = vy;
+  }
+  targets.push(t);
+}
+
+function fire() {
+  const a = ship.angle;
+  const tipX = W / 2 + Math.cos(a) * (ship.barrel + 4);
+  const tipY = H / 2 + Math.sin(a) * (ship.barrel + 4);
+  balls.push({ x: tipX, y: tipY, vx: Math.cos(a) * cfg.ball, vy: Math.sin(a) * cfg.ball, r: 13 });
+  shots++;
+  ship.recoil = 1;
+  for (let i = 0; i < 8; i++) {
+    const s = a + rand(-0.5, 0.5);
+    particles.push({ x: tipX, y: tipY, vx: Math.cos(s) * rand(60, 200), vy: Math.sin(s) * rand(60, 200), life: 0.35, max: 0.35, color: '#ffbb55', size: rand(2, 4) });
+  }
+  updateHud();
+}
+
+function explode(t) {
+  for (let i = 0; i < 28; i++) {
+    const s = rand(0, Math.PI * 2), sp = rand(60, 320);
+    particles.push({ x: t.x, y: t.y, vx: Math.cos(s) * sp, vy: Math.sin(s) * sp, life: rand(0.4, 0.9), max: 0.9, color: Math.random() < 0.5 ? t.color : '#fff', size: rand(2, 5) });
+  }
+}
+
+function updateHud() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('shots').textContent = shots;
+  document.getElementById('escaped').textContent = escaped;
+  document.getElementById('acc').textContent = shots ? Math.round(hits / shots * 100) + '%' : '–';
+}
+
+// ---------- update ----------
+function update(dt) {
+  // rotate toward mouse at limited speed
+  const want = Math.atan2(mouse.y - H / 2, mouse.x - W / 2);
+  const diff = angDiff(ship.angle, want);
+  const step = cfg.rot * Math.PI / 180 * dt;
+  ship.angle += Math.abs(diff) <= step ? diff : Math.sign(diff) * step;
+  ship.recoil = Math.max(0, ship.recoil - dt * 6);
+
+  // firing
+  fireCooldown -= dt;
+  if ((mouse.down || spaceDown) && fireCooldown <= 0) { fire(); fireCooldown = 0.28; }
+
+  // spawning
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) { spawnTarget(); spawnTimer = cfg.spawn; }
+
+  // balls
+  for (const b of balls) { b.x += b.vx * dt; b.y += b.vy * dt; }
+  balls = balls.filter(b => b.x > -50 && b.x < W + 50 && b.y > -50 && b.y < H + 50);
+
+  // targets
+  for (const t of targets) {
+    t.age += dt;
+    t.vy += t.g * dt;
+    t.x += t.vx * dt; t.y += t.vy * dt;
+    const inside = t.x > -t.r && t.x < W + t.r && t.y > -t.r && t.y < H + t.r;
+    if (inside) t.entered = true;
+    if (t.life !== undefined && t.age > t.life) t.gone = true;
+    else if (t.entered && !inside) t.gone = true;
+    else if (t.age > 30) t.gone = true;
+  }
+
+  // collisions
+  for (const t of targets) {
+    if (t.dead) continue;
+    for (const b of balls) {
+      if (b.dead) continue;
+      if (Math.hypot(b.x - t.x, b.y - t.y) < b.r + t.r) {
+        t.dead = b.dead = true;
+        score += t.r < 22 ? 3 : t.r < 26 ? 2 : 1;   // smaller targets are worth more
+        hits++;
+        explode(t);
+        break;
+      }
+    }
+  }
+  const before = escaped;
+  targets = targets.filter(t => {
+    if (t.dead) return false;
+    if (t.gone) { escaped++; return false; }
+    return true;
+  });
+  balls = balls.filter(b => !b.dead);
+  if (escaped !== before || hits) updateHud();
+
+  // particles
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy *= 0.96; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0);
+}
+
+// ---------- draw ----------
+const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.3 }));
+
+function draw() {
+  ctx.fillStyle = '#0b1020';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffffff';
+  for (const s of stars) { ctx.globalAlpha = 0.25 + s.s * 0.3; ctx.fillRect(s.x * W, s.y * H, s.s, s.s); }
+  ctx.globalAlpha = 1;
+
+  // aim line to mouse (faint)
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.setLineDash([4, 8]);
+  ctx.beginPath(); ctx.moveTo(W / 2, H / 2); ctx.lineTo(mouse.x, mouse.y); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // targets
+  for (const t of targets) {
+    let alpha = 1;
+    if (t.life !== undefined) {
+      const left = t.life - t.age;
+      if (left < 1) alpha = Math.max(0, left);
+      if (t.age < 0.25) alpha = t.age / 0.25;
+    }
+    ctx.globalAlpha = alpha;
+    const rings = [[1, t.color], [0.7, '#fff'], [0.45, t.color], [0.2, '#fff']];
+    for (const [f, c] of rings) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(t.x, t.y, t.r * f, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  }
+
+  // balls
+  for (const b of balls) {
+    const g = ctx.createRadialGradient(b.x - 4, b.y - 4, 2, b.x, b.y, b.r);
+    g.addColorStop(0, '#9aa3b5'); g.addColorStop(1, '#2a2f3a');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // particles
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life / p.max);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // ship
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(ship.angle);
+  const rec = ship.recoil * 8;
+  ctx.fillStyle = '#5a6788';
+  ctx.strokeStyle = '#1b2236'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(-rec, -11, ship.barrel, 22, 5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#3d4864';
+  ctx.beginPath(); ctx.roundRect(ship.barrel - 10 - rec, -14, 12, 28, 3); ctx.fill(); ctx.stroke();
+  const g = ctx.createRadialGradient(-8, -8, 4, 0, 0, ship.r);
+  g.addColorStop(0, '#9fb4ff'); g.addColorStop(1, '#3b4f99');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, ship.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  if (paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 48px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('PAUSED', W / 2, H / 2 - 70);
+    ctx.textAlign = 'start';
+  }
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!paused) update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
